@@ -35,9 +35,8 @@ internal fun ListImportPage(ctx: Context) {
     Hint("Letterboxd: ZIP oder CSV · MyAnimeList: XML")
     val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val name = uri.lastPathSegment ?: "list"
-        val bytes = runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
-        if (bytes != null && bytes.size <= 16 * 1024 * 1024) ListImportApply.run(ctx, name, bytes)
+        // read in the background, at most 16 MB (before: the whole file on the main thread, then the size check)
+        ListImportApply.runFromUri(ctx, uri, uri.lastPathSegment ?: "list")
     }
     var noPicker by remember { mutableStateOf(false) }
     PillButton("Datei vom Gerät wählen", light = true, icon = AIcon.Download) {

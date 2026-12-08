@@ -60,19 +60,30 @@ object ImportedLists {
 /** Applies an imported list file: matches titles against the loaded playlist and stores them as their own lists. Runs on the main thread. */
 object ListImportApply {
     fun run(ctx: Context, name: String, bytes: ByteArray) {
-        val rows = runCatching { ListImportLogic.parse(name, bytes) }.getOrDefault(emptyList())
-        // T-108e (E20): database mode: matched against every title of the database in the background (memory holds the window)
-        if (PlaylistStore.dbKey != null) {
-            val app = ctx.applicationContext
-            dbScope.launch {
+        val app = ctx.applicationContext
+        val items = PlaylistStore.channels
+        dbScope.launch {
+            // reading the file and matching its titles run in the background in both modes. The in-memory match
+            // prepares every movie and series title of the playlist: on the main thread it froze the app on a large list.
+            val rows = runCatching { ListImportLogic.parse(name, bytes) }.getOrDefault(emptyList())
+            val hits = if (PlaylistStore.dbKey != null) {
+                // T-108e (E20): database mode: matched against every title of the database (memory holds the window)
                 // Same titles as the in-memory list: shown languages, parental control, broken titles, ignored categories
-                val hits = runCatching { DbMatch.hits(app)?.let { ListImportLogic.pairs(rows, it(rows)) } }.getOrNull()
-                    ?: ListImportLogic.match(rows, PlaylistStore.channels)
-                withContext(Dispatchers.Main) { apply(app, rows, hits, bytes) }
-            }
-            return
+                runCatching { DbMatch.hits(app)?.let { ListImportLogic.pairs(rows, it(rows)) } }.getOrNull()
+                    ?: ListImportLogic.match(rows, items)
+            } else ListImportLogic.match(rows, items)
+            withContext(Dispatchers.Main) { apply(app, rows, hits, bytes) }
         }
-        apply(ctx, rows, ListImportLogic.match(rows, PlaylistStore.channels), bytes)
+    }
+
+    /** a file picked on the TV is read in the background too (at most [ListImportLogic.MAX_FILE_BYTES], as before). */
+    fun runFromUri(ctx: Context, uri: android.net.Uri, name: String) {
+        val app = ctx.applicationContext
+        dbScope.launch {
+            val bytes = runCatching { app.contentResolver.openInputStream(uri)?.use { ListImportLogic.readCapped(it, ListImportLogic.MAX_FILE_BYTES) } }.getOrNull()
+                ?: return@launch
+            run(app, name, bytes)
+        }
     }
 
     private val dbScope = CoroutineScope(SupervisorJob() + BgWork.io + BgWork.guard)

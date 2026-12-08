@@ -12,6 +12,28 @@ object ListImportLogic {
 
     data class Row(val title: String, val year: Int?, val status: Status, val series: Boolean?)
 
+    /** largest list file taken from the TV's file picker or the phone (as before: 16 MB). */
+    const val MAX_FILE_BYTES = 16L * 1024 * 1024
+    /** largest unpacked file inside a ZIP export, and all of them together. */
+    const val MAX_ENTRY_BYTES = 32L * 1024 * 1024
+    const val MAX_TOTAL_BYTES = 64L * 1024 * 1024
+
+    /** all bytes of [ins] when there are at most [max]; null when there are more (only max + 1 are read). */
+    fun readCapped(ins: java.io.InputStream, max: Long): ByteArray? {
+        if (max < 0) return null
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var n = 0L
+        while (true) {
+            val r = ins.read(buf, 0, minOf(buf.size.toLong(), max + 1 - n).toInt().coerceAtLeast(1))
+            if (r < 0) break
+            n += r
+            if (n > max) return null
+            out.write(buf, 0, r)
+        }
+        return out.toByteArray()
+    }
+
     /** Entry point: detects the format from the content (ZIP magic, leading '<' or '[' / '{', else CSV). */
     fun parse(fileName: String, bytes: ByteArray): List<Row> {
         val lname = fileName.lowercase()
@@ -28,6 +50,7 @@ object ListImportLogic {
 
     private fun parseZip(bytes: ByteArray): List<Row> {
         val out = ArrayList<Row>()
+        var total = 0L   // unpacked bytes so far
         ZipInputStream(ByteArrayInputStream(bytes)).use { z ->
             while (true) {
                 val e = z.nextEntry ?: break
@@ -35,7 +58,11 @@ object ListImportLogic {
                 if (e.isDirectory || !n.endsWith(".csv")) continue
                 // Letterboxd: watchlist.csv = to watch; watched.csv and ratings.csv = seen; other files are ignored
                 val st = when (n) { "watchlist.csv" -> Status.WATCHLIST; "watched.csv", "ratings.csv" -> Status.WATCHED; else -> null } ?: continue
-                val text = String(z.readBytes(), Charsets.UTF_8).removePrefix("﻿")
+                // at most MAX_ENTRY_BYTES per file and MAX_TOTAL_BYTES in all; a bigger file is no list export (a small
+                // ZIP can unpack to gigabytes and filled the memory). Rows read before stay.
+                val data = readCapped(z, minOf(MAX_ENTRY_BYTES, MAX_TOTAL_BYTES - total)) ?: break
+                total += data.size
+                val text = String(data, Charsets.UTF_8).removePrefix("﻿")
                 out += parseCsv(text, st)
             }
         }
