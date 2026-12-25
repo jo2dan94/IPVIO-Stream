@@ -260,12 +260,16 @@ object SubSearchLogic {
         val ep = if (season > 0 && episode > 0) Regex("""(?i)(?:s0*$season\W?e0*$episode|\b0*${season}x0*$episode)(?!\d)""") else null
         val tags = langTags(lang)
         val all = ArrayList<Pair<String, ByteArray>>()
+        var total = 0L
         ZipInputStream(bytes.inputStream()).use { z ->
             while (true) {
                 val e = z.nextEntry ?: break
                 val name = e.name.substringAfterLast('/')
                 if (e.isDirectory || name.substringAfterLast('.', "").lowercase() !in SUB_EXT) continue
-                all.add(name to (readUpTo(z, max) ?: continue))
+                val data = readUpTo(z, max) ?: continue
+                total += data.size
+                if (total > 4L * max || all.size >= 200) break   // a season pack never needs more
+                all.add(name to data)
             }
         }
         fun score(n: String): Int {

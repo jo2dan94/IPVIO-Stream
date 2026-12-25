@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit
 object SubSearch {
     private val client = Net.base.newBuilder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
     private const val MAX_FILES = 200
+    private const val MAX_DOWNLOAD = 12 * 1024 * 1024
     private const val TAG = "IPVIO-Sub"
 
     /** A downloaded subtitle file attached to a title. */
@@ -125,7 +126,7 @@ object SubSearch {
         }
         client.newCall(Request.Builder().url(link).header("User-Agent", SubSearchLogic.UA).build()).execute().use { r ->
             if (!r.isSuccessful) { osError = "OpenSubtitles: Fehler ${r.code}"; return null }
-            val bytes = r.body?.bytes() ?: return null
+            val bytes = r.body?.byteStream()?.let { BackupCheckLogic.readLimited(it, MAX_DOWNLOAD) } ?: return null
             return o.optString("file_name").ifBlank { "sub.srt" } to bytes
         }
     }
@@ -134,7 +135,8 @@ object SubSearch {
         val path = SubSearchLogic.sdPath(h.ref) ?: return null
         client.newCall(Request.Builder().url(SubSearchLogic.SD_DL + path).build()).execute().use { r ->
             if (!r.isSuccessful) return null
-            return SubSearchLogic.fromZip(r.body?.bytes() ?: return null, season, episode, h.lang)
+            val zip = r.body?.byteStream()?.let { BackupCheckLogic.readLimited(it, MAX_DOWNLOAD) } ?: return null
+            return SubSearchLogic.fromZip(zip, season, episode, h.lang)
         }
     }
 
