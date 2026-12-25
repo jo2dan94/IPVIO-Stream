@@ -1002,13 +1002,24 @@ object PlaylistStore {
         prefs(c).edit().remove(backupKey(lists[i].url)).apply()
         PlaylistExpiry.clear(c, lists[i].url)   // T-210
         if (adding == lists[i].url) adding = null
-        extras.remove(lists[i].url)
+        // Shown next to the main list: its entry stays until applyMulti below has rebuilt the list without it
+        val wasShown = i != active && extras.containsKey(lists[i].url)
+        if (!wasShown) extras.remove(lists[i].url)
         multi = multi - key(lists[i].url)
         lists.removeAt(i)
-        active = active.coerceIn(0, maxOf(lists.size - 1, 0))
+        active = PlaylistChangeLogic.activeAfterRemove(i, active, lists.size)
         persist(c)
         syncFailover(c)
         if (lists.isEmpty()) setItems(emptyList())
+        else if (wasShown) {
+            val app = c.applicationContext
+            switchScope.launch {
+                repeat(30) {
+                    if (applyMulti(app)) return@launch   // false while a load runs: try again
+                    delay(1000)
+                }
+            }
+        }
     }
 
     private fun fetchOrder(url: String): Map<String, Int> {
@@ -2678,7 +2689,7 @@ object PlaylistStore {
             val ok = refreshCacheOnly(c, u, db = false)   // T-108 (F48): not the active playlist
             if (ok) {
                 PlaylistRefresh.markForExtra(c, u)
-                if (isShown(i)) { extras.remove(u); applyMulti(c) }
+                if (key(u) in multi) { extras.remove(u); applyMulti(c) }   // not by position: the list may have changed during the download
             }
             return ok
         } finally {
@@ -2743,6 +2754,12 @@ object PlaylistStore {
             IdAlias.setMemory(aliasBefore)
             return "Die neue Adresse konnte nicht geladen werden. Die Playlist bleibt unverändert."
         }
+        val at = PlaylistChangeLogic.positionOf(lists.map { it.url }, old)   // the list may have changed during the download
+        if (at < 0) {
+            IdAlias.setMemory(aliasBefore)
+            if (lists.none { it.url == u }) deleteFiles(c, u)
+            return "Diese Playlist gibt es nicht mehr."
+        }
         if (oldAcct != null && newAcct != null) IdAlias.save(c)
         // Settings of the old address, read before anything is removed
         val mode = PlaylistMode.get(c, old)
@@ -2763,14 +2780,15 @@ object PlaylistStore {
         RemoteConfig.move(c, old, u)   // T-169 (#226): the login file setting moves with the playlist
         PlaylistExpiry.move(c, old, u)   // T-210: the end date moves with the playlist
         // List entry, then the files and remembered entries of the old address
-        lists[i] = PL(lists[i].name, u)
+        lists[at] = PL(lists[at].name, u)
         multi = (multi - key(old)) + (if (shown) setOf(key(u)) else emptySet())
         extras.remove(old)
         deleteFiles(c, old)
         PlaylistRefresh.clear(c, old)
         prefs(c).edit().remove(backupKey(old)).apply()
         persist(c)
-        if (i == active) switchTo(c, i)
+        if (at == active) switchTo(c, at)
+        else if (shown) applyMulti(c)   // shown next to the main list: its titles come from the new address
         return null
     }
 
@@ -2788,11 +2806,13 @@ object PlaylistStore {
     /** Delete a playlist from the phone settings, like "Delete" in Settings > Playlists: the next one is loaded if it was the main list. */
     fun removeAsync(c: Context, i: Int) {
         val app = c.applicationContext
+        val url = lists.getOrNull(i)?.url ?: return
         switchScope.launch {
             yieldToMigration()
-            if (i !in lists.indices || loadLock.isLocked) return@launch
-            val wasActive = i == active
-            remove(app, i)
+            val at = PlaylistChangeLogic.positionOf(lists.map { it.url }, url)   // the positions may have changed while waiting
+            if (at < 0 || loadLock.isLocked) return@launch
+            val wasActive = at == active
+            remove(app, at)
             if (wasActive && lists.isNotEmpty()) switchTo(app, active)
         }
     }

@@ -167,7 +167,8 @@ internal fun PlaylistEditDialog(ctx: Context, index: Int, scope: CoroutineScope,
                         val rcChanged = acct != null && (rcNow != (rcOrig?.address ?: "") || (rcNow.isNotEmpty() && rcHttp != (rcOrig?.allowHttp ?: false)))
                         if (rcChanged) {
                             RemoteConfig.set(ctx, url, if (rcNow.isEmpty()) null else RemoteConfigLogic.Setting(rcNow, rcHttp && rcNow.startsWith("http://", true)))
-                            if (rcNow.isNotEmpty()) scope.launch { PlaylistStore.load(ctx, url, false) }
+                            // load() shows what it loads: only for the main playlist. Another one only takes over a changed login
+                            if (rcNow.isNotEmpty()) scope.launch { if (isActive) PlaylistStore.load(ctx, url, false) else RemoteConfig.sync(ctx, url) }
                         }
                         val newAddress = if (stalker != null) StalkerLogic.source(portal, mac, sn, id1, id2, stalker.model)?.encode()
                             else if (acct != null && xHost.trim().trimEnd('/') == acct.base && xUser == acct.user && xPass == acct.pass) PlaylistLogic.normalizeUrl(url)   // login not touched: the address stays byte for byte
