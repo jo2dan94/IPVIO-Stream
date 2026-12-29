@@ -878,6 +878,7 @@ object EpProgress {
      */
     @Synchronized
     fun mark(c: Context, seriesId: String, keys: Collection<Long>, seen: Boolean) {
+        if (PrivateCats.isPrivateId(seriesId)) return   // No trace of private titles, as in put and addWatched
         val m = load(c, seriesId)
         for (k in keys) {
             if (seen) m[k] = ResumeLogic.EpPos(MARK_SECONDS, MARK_SECONDS) else m.remove(k)
