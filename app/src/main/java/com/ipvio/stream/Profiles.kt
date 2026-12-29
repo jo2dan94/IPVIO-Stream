@@ -92,7 +92,7 @@ object Profiles {
 
     private fun meta(c: Context) = c.applicationContext.getSharedPreferences(META, Context.MODE_PRIVATE)
 
-    fun init(c: Context) {
+    @Synchronized fun init(c: Context) {
         if (ready) return
         ready = true
         val m = meta(c)

@@ -9,6 +9,7 @@ object HiddenCats {
     private var inited = false
     private fun prefs(c: Context) = Profiles.sp(c, "ipvio_hidecats")
 
+    @Synchronized
     fun init(c: Context) {
         if (inited) return
         inited = true

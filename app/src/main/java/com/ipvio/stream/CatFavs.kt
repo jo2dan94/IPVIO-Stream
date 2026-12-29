@@ -8,7 +8,7 @@ object CatFavs {
     private var inited = false
     private fun prefs(c: Context) = Profiles.sp(c, "ipvio_catfavs")
 
-    fun init(c: Context) {
+    @Synchronized fun init(c: Context) {
         if (inited) return
         inited = true
         list.addAll((prefs(c).getString("c", "") ?: "").split("\n").filter { it.isNotBlank() })
